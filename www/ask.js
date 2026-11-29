@@ -85,8 +85,7 @@ function showSettings(on){
   if (!on) return;
   const c = cfg();
   s.innerHTML = `<b style="font-size:17px">Gemini key</b>
-    <p>Ask me needs a free Gemini API key. Get one at aistudio.google.com/apikey (sign in with Google, then Create API key) and paste it below. The key stays on this phone.</p>
-    <p>When you ask something, your question and the attendance details needed to answer it (names, roll numbers, percentages) are sent to Google's Gemini service.</p>
+    <ol style="margin:10px 0 0;padding-left:22px;font-size:15px;line-height:1.7"><li>Open aistudio.google.com/apikey</li><li>Sign in with your Google account</li><li>Tap Create API key</li><li>Copy the key</li><li>Paste it below and tap Save</li></ol>
     <label for="askKey">API key</label><input id="askKey" type="password" autocomplete="off" value="${H(c.key || '')}" placeholder="Paste key here">
     <label for="askModel">Model</label><input id="askModel" type="text" autocomplete="off" value="${H(c.model || DEFAULT_MODEL)}">
     <button class="btn primary" id="askSave" type="button">Save</button>
