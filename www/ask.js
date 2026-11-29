@@ -306,3 +306,42 @@ $a('#askForm').onsubmit = e => { e.preventDefault(); const i = $a('#askIn'), t =
 window.__askTools = tools;
 }
 })();
+
+/* ---------- "Update available" message ----------
+   Each GitHub build is published as a release. The app compares its own build number (version.json,
+   written during the build) with the newest release and offers the new APK. */
+(function(){
+try { setTimeout(check, 3000); document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); }); } catch(e){}
+const UK = 'attendly.update';
+let last = 0, shown = 0;
+const info = () => { try { return JSON.parse(localStorage.getItem(UK) || '{}') || {}; } catch(e){ return {}; } };
+const save = o => { try { localStorage.setItem(UK, JSON.stringify(o)); } catch(e){} };
+async function check(){
+  try {
+    if (Date.now() - last < 30 * 60 * 1000) return; last = Date.now();
+    const me = await (await fetch('version.json?' + Date.now(), {cache: 'no-store'})).json();
+    if (!me || !me.build || !me.repo) return;
+    const url = 'https://api.github.com/repos/' + me.repo + '/releases/latest', o = {method: 'GET', headers: {'Accept': 'application/vnd.github+json'}};
+    const r = typeof gfetch === 'function' ? await gfetch(url, o) : await (async () => { const x = await fetch(url, o); return {status: x.status, text: await x.text()}; })();
+    if (r.status !== 200) return;
+    const rel = JSON.parse(r.text), n = +String(rel.tag_name || '').replace(/\D/g, '');
+    const apk = (rel.assets || []).find(a => /\.apk$/i.test(a.name || ''));
+    if (!n || !apk || n <= +me.build || info().skip >= n) return;
+    banner(n, +me.build, apk.browser_download_url);
+  } catch(e){}
+}
+function banner(n, mine, link){
+  if (shown === n || document.getElementById('updBar')) return; shown = n;
+  const st = document.createElement('style');
+  st.textContent = '#updBar{position:fixed;left:12px;right:12px;top:calc(64px + env(safe-area-inset-top,0px));z-index:45;background:var(--ink);color:var(--bg);border-radius:14px;padding:12px 14px;box-shadow:0 4px 16px rgba(0,0,0,.3);display:flex;gap:10px;align-items:center}#updBar div{flex:1;font-size:14px;line-height:1.35}#updBar button{height:38px;border-radius:10px;border:0;padding:0 14px;font-weight:700;cursor:pointer}#updBar .g{background:var(--accent);color:var(--accent-ink)}#updBar .l{background:transparent;color:var(--bg);border:1px solid var(--bg)}';
+  document.head.appendChild(st);
+  const d = document.createElement('div'); d.id = 'updBar';
+  d.innerHTML = '<div><b>Update available</b><br>Build ' + n + ' is ready. You have build ' + mine + '.</div><button class="l" type="button">Later</button><button class="g" type="button">Download</button>';
+  document.body.appendChild(d);
+  d.querySelector('.l').onclick = () => { save({skip: n}); d.remove(); };
+  d.querySelector('.g').onclick = async () => {
+    try { const T = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.AppTools; if (T && T.openUrl) await T.openUrl({url: link}); else window.open(link, '_blank'); } catch(e){ try { window.open(link, '_blank'); } catch(x){} }
+    d.remove();
+  };
+}
+})();
