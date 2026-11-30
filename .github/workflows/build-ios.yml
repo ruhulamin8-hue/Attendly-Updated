@@ -1,0 +1,60 @@
+name: Build iOS
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: |
+          npm install --no-audit --no-fund --legacy-peer-deps
+          npm install --no-save --no-audit --no-fund --legacy-peer-deps @capacitor/ios@^6.1.2
+
+      - name: Bundle the Excel reader
+        run: npm run vendor
+
+      - name: Create the iOS project
+        run: npx cap add ios
+
+      - name: Sync web files into iOS
+        run: npx cap sync ios
+
+      - name: Add iPhone permissions
+        run: |
+          P=ios/App/App/Info.plist
+          /usr/libexec/PlistBuddy -c "Add :NSFaceIDUsageDescription string Unlock Attendly with Face ID" $P || true
+          /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string Speak your question to Ask me" $P || true
+          /usr/libexec/PlistBuddy -c "Add :UIFileSharingEnabled bool true" $P || true
+          /usr/libexec/PlistBuddy -c "Add :LSSupportsOpeningDocumentsInPlace bool true" $P || true
+
+      - name: Build the app
+        working-directory: ios/App
+        run: |
+          set -o pipefail
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            clean build | tail -n 40
+
+      - name: Make the IPA file
+        working-directory: ios/App
+        run: |
+          rm -rf Payload Attendly.ipa
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/App.app Payload/
+          zip -qr Attendly.ipa Payload
+          ls -la Attendly.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: attendly-ios-ipa
+          path: ios/App/Attendly.ipa
