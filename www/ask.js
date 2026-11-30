@@ -44,6 +44,9 @@ css.textContent = `
 #ask .ain input{flex:1;min-width:0;height:44px;border-radius:22px;border:1px solid var(--line);background:var(--surface2);padding:0 16px;font-size:16px}
 #ask .ain button{height:44px;border-radius:22px;border:0;background:var(--accent);color:var(--accent-ink);font-weight:700;padding:0 18px;cursor:pointer}
 #ask .ain button:disabled{opacity:.5}
+#ask .ain .mic{width:44px;padding:0;display:flex;align-items:center;justify-content:center;background:var(--surface2);color:var(--ink);border:1px solid var(--line)}
+#ask .ain .mic.rec{background:var(--bad);border-color:var(--bad);color:#fff;animation:askPulse 1s infinite}
+@keyframes askPulse{50%{opacity:.6}}
 #askSet{padding:16px;overflow:auto;flex:1}
 #askSet label{display:block;font-size:13px;color:var(--muted);margin:12px 0 4px}
 #askSet input{width:100%;height:44px;border-radius:10px;border:1px solid var(--line);background:var(--surface2);padding:0 12px;font-size:16px}
@@ -62,7 +65,7 @@ panel.id = 'ask'; panel.hidden = true;
 panel.innerHTML = `<div class="ah"><b>Ask me</b><button class="ib" id="askNew" type="button">New chat</button><button class="ib" id="askGear" type="button" aria-label="Settings">Key</button><button class="ib" id="askX" type="button" aria-label="Close">&#10005;</button></div>
 <div id="askSet" hidden></div>
 <div id="askLog"></div><div id="askChips"></div>
-<form class="ain" id="askForm"><input id="askIn" type="text" autocomplete="off" placeholder="Ask about attendance" enterkeyhint="send"><button id="askSend" type="submit">Send</button></form>`;
+<form class="ain" id="askForm"><input id="askIn" type="text" autocomplete="off" placeholder="Ask about attendance" enterkeyhint="send"><button id="askMic" class="mic" type="button" aria-label="Speak"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V22h2v-3.1A7 7 0 0 0 19 12z"/></svg></button><button id="askSend" type="submit">Send</button></form>`;
 document.body.appendChild(panel);
 
 let hist = [], notes = [], busy = false;
@@ -260,11 +263,12 @@ async function gem(body){
 }
 function trim(){ while (hist.length > 30) hist.shift(); while (hist.length && !(hist[0].role === 'user' && hist[0].parts[0] && hist[0].parts[0].text !== undefined)) hist.shift(); }
 
-async function ask(text){
+async function ask(text, again){
   if (busy || !text.trim()) return; busy = true; $a('#askSend').disabled = true; $a('#askChips').innerHTML = '';
-  bubble('u', H(text));
+  if (!again) bubble('u', H(text));
   const think = bubble('b', 'Thinking...'); newPend = [];
   const base = hist.length;
+  const keepNotes = notes.slice();
   hist.push({role: 'user', parts: [{text: (notes.length ? '[' + notes.join(' ') + '] ' : '') + text}]}); notes = [];
   try {
     for (let i = 0; i < 6; i++){
@@ -283,7 +287,8 @@ async function ask(text){
       if (i === 5){ throw new Error('That took too many steps. Try a simpler question.'); }
     }
     newPend.forEach(card);
-  } catch(e){ think.remove(); bubble('e', H(e.message || 'Something went wrong.')); hist.length = base; newPend.forEach(id => delete pend[id]); }
+  } catch(e){ think.remove(); const eb = bubble('e', H(e.message || 'Something went wrong.') + '<div class="cb" style="margin-top:10px"><button type="button" class="rt" style="height:38px;border-radius:10px;border:1px solid var(--bad);background:var(--surface);color:var(--bad);font-weight:700;padding:0 18px;cursor:pointer">Retry</button></div>'); hist.length = base; newPend.forEach(id => delete pend[id]); notes = keepNotes.concat(notes);
+    eb.querySelector('.rt').onclick = () => { if (busy) return; eb.remove(); ask(text, true); }; }
   busy = false; $a('#askSend').disabled = false;
 }
 
@@ -303,6 +308,56 @@ function card(id){
 }
 
 $a('#askForm').onsubmit = e => { e.preventDefault(); const i = $a('#askIn'), t = i.value; i.value = ''; ask(t); };
+
+/* ---------- Voice: tap the mic, speak, tap again. The words go to Gemini to be written down, then sent as your question. ---------- */
+(function(){
+const mic = $a('#askMic'); if (!mic) return;
+let rec = null, chunks = [], stream = null, timer = 0, working = false;
+const say = m => bubble('e', H(m));
+function wav(buf){
+  const rate = 16000, n = Math.floor(buf.duration * rate), ch = buf.getChannelData(0), ratio = buf.sampleRate / rate;
+  const out = new DataView(new ArrayBuffer(44 + n * 2)), W = (o, t) => { for (let i = 0; i < t.length; i++) out.setUint8(o + i, t.charCodeAt(i)); };
+  W(0, 'RIFF'); out.setUint32(4, 36 + n * 2, true); W(8, 'WAVEfmt '); out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, 1, true);
+  out.setUint32(24, rate, true); out.setUint32(28, rate * 2, true); out.setUint16(32, 2, true); out.setUint16(34, 16, true); W(36, 'data'); out.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++){ const v = Math.max(-1, Math.min(1, ch[Math.min(ch.length - 1, Math.floor(i * ratio))] || 0)); out.setInt16(44 + i * 2, v < 0 ? v * 0x8000 : v * 0x7fff, true); }
+  let bin = ''; const u = new Uint8Array(out.buffer); for (let i = 0; i < u.length; i += 0x8000) bin += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+function release(){ clearTimeout(timer); mic.classList.remove('rec'); mic.setAttribute('aria-label', 'Speak'); if (stream){ stream.getTracks().forEach(t => t.stop()); stream = null; } }
+async function transcribe(blob){
+  const AC = window.AudioContext || window.webkitAudioContext; if (!AC) throw new Error('This phone cannot read the recording.');
+  const ctx = new AC(); let data;
+  try { data = await ctx.decodeAudioData(await blob.arrayBuffer()); } finally { try { ctx.close(); } catch(e){} }
+  if (data.duration < 0.4) return '';
+  const j = await gem({contents: [{role: 'user', parts: [{text: 'Write down exactly what the speaker says, in the language spoken. The topic is student attendance: names, roll numbers, dates, times, percentages, branches, present and absent. Reply with only the words spoken. If nothing can be heard, reply with nothing.'}, {inlineData: {mimeType: 'audio/wav', data: wav(data)}}]}]});
+  const p = j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts || [];
+  return p.map(x => x.text || '').join('').trim();
+}
+async function stopAndSend(){
+  const r = rec; rec = null; if (!r) return;
+  const done = new Promise(res => { r.onstop = res; }); try { r.stop(); } catch(e){}
+  await done; release();
+  const blob = new Blob(chunks, {type: r.mimeType || 'audio/webm'}); chunks = [];
+  working = true; mic.disabled = true; const wait = bubble('b', 'Listening to the recording…');
+  try {
+    const t = await transcribe(blob); wait.remove();
+    if (!t) say('I could not hear anything. Tap the mic and try again.'); else ask(t);
+  } catch(e){ wait.remove(); say(e && e.message || 'Could not read the recording.'); }
+  working = false; mic.disabled = false;
+}
+async function begin(){
+  if (!cfg().key){ showSettings(true); return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') return say('Voice is not available on this phone.');
+  try { stream = await navigator.mediaDevices.getUserMedia({audio: true}); }
+  catch(e){ return say('Microphone is blocked. Open phone Settings, Apps, Attendly, Permissions, and allow Microphone.'); }
+  try { rec = new MediaRecorder(stream); } catch(e){ release(); return say('Voice is not available on this phone.'); }
+  chunks = []; rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+  rec.start(); mic.classList.add('rec'); mic.setAttribute('aria-label', 'Stop and send');
+  timer = setTimeout(() => { if (rec) stopAndSend(); }, 60000);
+}
+mic.onclick = () => { if (working || busy) return; if (rec) stopAndSend(); else begin(); };
+$a('#askX').addEventListener('click', () => { if (rec){ try { rec.onstop = null; rec.stop(); } catch(e){} rec = null; chunks = []; release(); } });
+})();
 window.__askTools = tools;
 }
 })();
