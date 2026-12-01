@@ -371,25 +371,30 @@ const UK = 'attendly.update';
 let last = 0, shown = 0;
 const info = () => { try { return JSON.parse(localStorage.getItem(UK) || '{}') || {}; } catch(e){ return {}; } };
 const save = o => { try { localStorage.setItem(UK, JSON.stringify(o)); } catch(e){} };
-async function check(){
+async function check(manual){
   try {
-    if (Date.now() - last < 30 * 60 * 1000) return; last = Date.now();
+    if (!manual && Date.now() - last < 30 * 60 * 1000) return ''; last = Date.now();
     const me = await (await fetch('version.json?' + Date.now(), {cache: 'no-store'})).json();
-    if (!me || !me.build || !me.repo) return;
+    if (!me || !me.build || !me.repo) return 'This build has no version information.';
     const url = 'https://api.github.com/repos/' + me.repo + '/releases/latest', o = {method: 'GET', headers: {'Accept': 'application/vnd.github+json'}};
     const r = typeof gfetch === 'function' ? await gfetch(url, o) : await (async () => { const x = await fetch(url, o); return {status: x.status, text: await x.text()}; })();
-    if (r.status !== 200) return;
+    if (r.status === 404) return 'No update has been published yet.';
+    if (r.status !== 200) return 'Could not check (' + r.status + '). Check the internet and that the repo is public.';
     const rel = JSON.parse(r.text), n = +String(rel.tag_name || '').replace(/\D/g, '');
     const apk = (rel.assets || []).find(a => /\.apk$/i.test(a.name || ''));
-    if (!n || !apk || n <= +me.build || info().skip >= n) return;
-    banner(n, +me.build, apk.browser_download_url);
-  } catch(e){}
+    if (!n || !apk) return 'No update has been published yet.';
+    if (n <= +me.build) return 'You have the latest build (' + me.build + ').';
+    if (!manual && info().skip >= n) return '';
+    banner(n, +me.build, apk.browser_download_url, manual);
+    return 'Build ' + n + ' is ready. You have build ' + me.build + '.';
+  } catch(e){ return manual ? 'Could not check. Check the internet.' : ''; }
 }
-function banner(n, mine, link){
-  if (shown === n || document.getElementById('updBar')) return; shown = n;
-  const st = document.createElement('style');
+function banner(n, mine, link, force){
+  const old = document.getElementById('updBar'); if (force && old) old.remove();
+  if (!force && (shown === n || old)) return; shown = n;
+  if (!document.getElementById('updCss')){ const st = document.createElement('style'); st.id = 'updCss';
   st.textContent = '#updBar{position:fixed;left:12px;right:12px;top:calc(64px + env(safe-area-inset-top,0px));z-index:45;background:var(--ink);color:var(--bg);border-radius:14px;padding:12px 14px;box-shadow:0 4px 16px rgba(0,0,0,.3);display:flex;gap:10px;align-items:center}#updBar div{flex:1;font-size:14px;line-height:1.35}#updBar button{height:38px;border-radius:10px;border:0;padding:0 14px;font-weight:700;cursor:pointer}#updBar .g{background:var(--accent);color:var(--accent-ink)}#updBar .l{background:transparent;color:var(--bg);border:1px solid var(--bg)}';
-  document.head.appendChild(st);
+  document.head.appendChild(st); }
   const d = document.createElement('div'); d.id = 'updBar';
   d.innerHTML = '<div><b>Update available</b><br>Build ' + n + ' is ready. You have build ' + mine + '.</div><button class="l" type="button">Later</button><button class="g" type="button">Download</button>';
   document.body.appendChild(d);
@@ -399,4 +404,16 @@ function banner(n, mine, link){
     d.remove();
   };
 }
+/* "Check for updates" button in the Developer window */
+function card(){
+  const v = document.getElementById('view'); if (!v || !v.querySelector('.dev') || v.querySelector('#updCard')) return;
+  const c = document.createElement('div'); c.className = 'card'; c.id = 'updCard';
+  c.innerHTML = '<h2>App updates</h2><p class="hint" id="updMsg">Tap the button to see if a newer build is ready.</p><button class="btn primary" id="updBtn" type="button" style="width:100%">Check for updates</button>';
+  v.appendChild(c);
+  c.querySelector('#updBtn').onclick = async () => {
+    const m = c.querySelector('#updMsg'), b = c.querySelector('#updBtn'); b.disabled = true; m.textContent = 'Checking...';
+    m.textContent = (await check(true)) || 'Done.'; b.disabled = false;
+  };
+}
+try { const v = document.getElementById('view'); if (v){ new MutationObserver(card).observe(v, {childList: true}); card(); } } catch(e){}
 })();
