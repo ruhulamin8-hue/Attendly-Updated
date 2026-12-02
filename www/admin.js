@@ -11,7 +11,7 @@ const q = (s, r) => (r || document).querySelector(s);
 const E = x => String(x == null ? '' : x).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 const get = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch(e){ return d; } };
 const put = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} };
-const RK = 'attendly.roster', AK = 'attendly.admin', IK = 'attendly.rosterinfo';
+const RK = 'attendly.roster', AK = 'attendly.admin', IK = 'attendly.rosterinfo', GK = 'attendly.gcid';
 const say = m => { try { toast(m); } catch(e){} };
 const two = n => String(n).padStart(2, '0');
 const when = t => { const d = new Date(t); return two(d.getDate()) + '/' + two(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + two(d.getHours()) + ':' + two(d.getMinutes()); };
@@ -56,6 +56,7 @@ function applyRoster(j){
     const used = Object.keys(S.records || {}).some(k => S.records[k] && S.records[k][s.id] !== undefined);
     if (used){ kept++; return true; } removed++; return false;
   });
+  if (typeof j.gcid === 'string' && /^[\w.-]+\.apps\.googleusercontent\.com$/.test(j.gcid.trim())) { put(GK, j.gcid.trim()); put('attendly.gcidAdmin', true); }
   persist(); put(IK, {rev: j.rev, at: Date.now(), n: inc.size});
   try { render(); } catch(e){}
   return {added, updated, removed, kept};
@@ -87,6 +88,9 @@ function inject(){
   q('#rosterBtn', c).onclick = () => sync(true); paintCard();
 }
 new MutationObserver(inject).observe(q('#view'), {childList: true}); inject();
+/* teachers do not need to see the client ID the admin sent */
+function hideGid(){ try { if (!get('attendly.gcidAdmin', false)) return; const g = q('#gcid'), l = g && g.closest('label'); if (l && l.style.display !== 'none') l.style.display = 'none'; } catch(e){} }
+new MutationObserver(hideGid).observe(q('#view'), {childList: true, subtree: true}); hideGid();
 setTimeout(() => { lastAuto = Date.now(); sync(false); }, 4000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - lastAuto > 10 * 60 * 1000){ lastAuto = Date.now(); sync(false); } });
 
@@ -147,7 +151,10 @@ function main(){
     + '<div class="card"><h2>GitHub connection</h2><label class="f">Repository<input id="aRepo" type="text" placeholder="owner/name" value="' + E(cfg.repo || repoName) + '"></label>'
     + '<label class="f" style="margin-top:8px">Token<input id="aTok" type="password" autocomplete="off" placeholder="' + (cfg.token ? 'Saved. Paste to replace' : 'Paste token') + '"></label>'
     + '<button class="btn" id="aSave" type="button" style="width:100%;margin-top:8px">Save connection</button><div class="msg" id="aSaveMsg"></div>'
-    + '<ol><li>Open github.com/settings/personal-access-tokens/new</li><li>Name it Attendly, set the longest expiry</li><li>Repository access: Only select repositories, choose this repo</li><li>Permissions, Repository: Contents, set to Read and write</li><li>Tap Generate token and copy it</li><li>Paste it above and tap Save connection</li></ol></div></div>';
+    + '<ol><li>Open github.com/settings/personal-access-tokens/new</li><li>Name it Attendly, set the longest expiry</li><li>Repository access: Only select repositories, choose this repo</li><li>Permissions, Repository: Contents, set to Read and write</li><li>Tap Generate token and copy it</li><li>Paste it above and tap Save connection</li></ol></div>'
+    + '<div class="card"><h2>Google Drive for teachers</h2><p class="hint">Paste the Google client ID once. It goes to every teacher with the student list, so they only tap Connect Google Drive.</p>'
+    + '<label class="f">Google client ID<input id="aGid" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="xxxx.apps.googleusercontent.com" value="' + E(cfg.gcid || get(GK, '') || '') + '"></label>'
+    + '<button class="btn" id="aGsave" type="button" style="width:100%;margin-top:8px">Save client ID</button><div class="msg" id="aGmsg"></div></div></div>';
   q('#aX', adm).onclick = close;
   adm.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
     if (b.dataset.sure !== '1'){ b.dataset.sure = '1'; b.textContent = 'Tap again'; setTimeout(() => { b.dataset.sure = ''; b.textContent = 'Delete'; }, 2500); return; }
@@ -161,6 +168,11 @@ function main(){
     c.repo = rp; if (t) c.token = t; put(AK, c); q('#aTok', adm).value = ''; setMsg('#aSaveMsg', 'Saved.');
   };
   q('#aPub', adm).onclick = publish;
+  q('#aGsave', adm).onclick = () => {
+    const g = q('#aGid', adm).value.trim(), c = get(AK, {});
+    if (g && !/^[\w.-]+\.apps\.googleusercontent\.com$/.test(g)) return setMsg('#aGmsg', 'That does not look like a client ID. It ends with .apps.googleusercontent.com', true);
+    c.gcid = g; put(AK, c); if (g) put(GK, g); setMsg('#aGmsg', g ? 'Saved. Tap Publish to send it to teachers.' : 'Cleared.');
+  };
 }
 
 let rows = null;
@@ -197,6 +209,7 @@ async function publish(){
   if (!rp || !cfg.token) return setMsg('#aPubMsg', 'Save the GitHub connection first (repository and token).', true);
   pubBusy = true; setMsg('#aPubMsg', 'Publishing...');
   const doc = {v: 1, rev: Date.now(), updated: new Date().toISOString(), branches: Array.from(new Set(ros.students.map(s => s.branch))), students: ros.students};
+  if (cfg.gcid) doc.gcid = cfg.gcid;
   const url = 'https://api.github.com/repos/' + rp + '/contents/roster.json';
   const H = {'Authorization': 'Bearer ' + cfg.token, 'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'Content-Type': 'application/json'};
   const fail = s => s === 401 ? 'GitHub did not accept the token. Make a new one and save it.' : (s === 403 || s === 404) ? 'The token cannot write to this repo. It needs Contents: Read and write for this repository.' : 'GitHub said ' + s + '. Try again.';
