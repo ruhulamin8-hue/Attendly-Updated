@@ -375,7 +375,7 @@ async function check(manual){
   try {
     if (!manual && Date.now() - last < 30 * 60 * 1000) return ''; last = Date.now();
     const me = await (await fetch('version.json?' + Date.now(), {cache: 'no-store'})).json();
-    if (!me || !me.build || !me.repo) return 'This build has no version information.';
+    if (!me || !me.build || !me.repo) return 'This app has no version information.';
     const url = 'https://api.github.com/repos/' + me.repo + '/releases/latest', o = {method: 'GET', headers: {'Accept': 'application/vnd.github+json'}};
     const r = typeof gfetch === 'function' ? await gfetch(url, o) : await (async () => { const x = await fetch(url, o); return {status: x.status, text: await x.text()}; })();
     if (r.status === 404) return 'No update has been published yet.';
@@ -383,10 +383,10 @@ async function check(manual){
     const rel = JSON.parse(r.text), n = +String(rel.tag_name || '').replace(/\D/g, '');
     const apk = (rel.assets || []).find(a => /\.apk$/i.test(a.name || ''));
     if (!n || !apk) return 'No update has been published yet.';
-    if (n <= +me.build) return 'You have the latest build (' + me.build + ').';
+    if (n <= +me.build) return 'You have the latest version (' + me.build + ').';
     if (!manual && info().skip >= n) return '';
     banner(n, +me.build, apk.browser_download_url, manual);
-    return 'Build ' + n + ' is ready. You have build ' + me.build + '.';
+    return 'Version ' + n + ' is ready. You have version ' + me.build + '.';
   } catch(e){ return manual ? 'Could not check. Check the internet.' : ''; }
 }
 function banner(n, mine, link, force){
@@ -396,7 +396,7 @@ function banner(n, mine, link, force){
   st.textContent = '#updBar{position:fixed;left:12px;right:12px;top:calc(64px + env(safe-area-inset-top,0px));z-index:45;background:var(--ink);color:var(--bg);border-radius:14px;padding:12px 14px;box-shadow:0 4px 16px rgba(0,0,0,.3);display:flex;gap:10px;align-items:center}#updBar div{flex:1;font-size:14px;line-height:1.35}#updBar button{height:38px;border-radius:10px;border:0;padding:0 14px;font-weight:700;cursor:pointer}#updBar .g{background:var(--accent);color:var(--accent-ink)}#updBar .l{background:transparent;color:var(--bg);border:1px solid var(--bg)}';
   document.head.appendChild(st); }
   const d = document.createElement('div'); d.id = 'updBar';
-  d.innerHTML = '<div><b>Update available</b><br>Build ' + n + ' is ready. You have build ' + mine + '.</div><button class="l" type="button">Later</button><button class="g" type="button">Download</button>';
+  d.innerHTML = '<div><b>Update available</b><br>Version ' + n + ' is ready. You have version ' + mine + '.</div><button class="l" type="button">Later</button><button class="g" type="button">Download</button>';
   document.body.appendChild(d);
   d.querySelector('.l').onclick = () => { save({skip: n}); d.remove(); };
   d.querySelector('.g').onclick = async () => {
@@ -408,8 +408,9 @@ function banner(n, mine, link, force){
 function card(){
   const v = document.getElementById('view'); if (!v || !v.querySelector('.dev') || v.querySelector('#updCard')) return;
   const c = document.createElement('div'); c.className = 'card'; c.id = 'updCard';
-  c.innerHTML = '<h2>App updates</h2><p class="hint" id="updMsg">Tap the button to see if a newer build is ready.</p><button class="btn primary" id="updBtn" type="button" style="width:100%">Check for updates</button>';
+  c.innerHTML = '<h2>App updates</h2><p class="hint" id="updMsg">Tap the button to see if a newer version is ready.</p><button class="btn primary" id="updBtn" type="button" style="width:100%">Check for updates</button>';
   v.appendChild(c);
+  fetch('version.json?' + Date.now(), {cache: 'no-store'}).then(r => r.json()).then(j => { if (j && j.build) c.querySelector('#updMsg').textContent = 'Installed version: ' + j.build + '. Tap the button to see if a newer version is ready.'; }).catch(() => {});
   c.querySelector('#updBtn').onclick = async () => {
     const m = c.querySelector('#updMsg'), b = c.querySelector('#updBtn'); b.disabled = true; m.textContent = 'Checking...';
     m.textContent = (await check(true)) || 'Done.'; b.disabled = false;
