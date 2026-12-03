@@ -11,7 +11,7 @@ const q = (s, r) => (r || document).querySelector(s);
 const E = x => String(x == null ? '' : x).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 const get = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch(e){ return d; } };
 const put = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} };
-const RK = 'attendly.roster', AK = 'attendly.admin', IK = 'attendly.rosterinfo', GK = 'attendly.gcid', GRK = 'attendly.rostergroups';
+const RK = 'attendly.roster', AK = 'attendly.admin', IK = 'attendly.rosterinfo', GK = 'attendly.gcid', GRK = 'attendly.rostergroups', PK = 'attendly.rosterpop';
 const say = m => { try { toast(m); } catch(e){} };
 const two = n => String(n).padStart(2, '0');
 const when = t => { const d = new Date(t); return two(d.getDate()) + '/' + two(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + two(d.getHours()) + ':' + two(d.getMinutes()); };
@@ -66,7 +66,15 @@ async function sync(manual){
   if (syncing){ if (manual) paintCard('Checking...'); return; } syncing = true; if (manual) paintCard('Checking...');
   try {
     const j = await fetchRoster(), info = get(IK, {});
-    put(GRK, {rev: j.rev, g: summary(j)}); paintCard();
+    const prevG = get(GRK, {}).g || [], nowG = summary(j), same = (a, b) => a.b === b.b && a.s === b.s;
+    put(GRK, {rev: j.rev, g: nowG}); paintCard(); watchNative(await repo(), j.rev);
+    const isNew = manual ? info.rev !== j.rev : !(info.rev && j.rev <= info.rev);
+    if (isNew){
+      let items = nowG.filter(g => { const o = prevG.find(x => same(x, g)); return !o || o.n !== g.n || o.lo !== g.lo || o.hi !== g.hi; }).map(g => ({b: g.b, s: g.s, n: g.n, t: prevG.some(x => same(x, g)) ? 'Updated' : 'New'}));
+      const gone = prevG.filter(g => !nowG.some(x => same(x, g))).map(g => ({b: g.b, s: g.s, n: 0, t: 'Removed'}));
+      if (!items.length) items = nowG.map(g => ({b: g.b, s: g.s, n: g.n, t: 'Updated'}));
+      put(PK, {items: items.concat(gone)}); popWhenReady();
+    }
     if (typeof j.gcid === 'string' && /^[\w.-]+\.apps\.googleusercontent\.com$/.test(j.gcid.trim())){ put(GK, j.gcid.trim()); put('attendly.gcidAdmin', true); try { hideGid(); } catch(e){} }
     if (!manual && info.rev && j.rev <= info.rev) return;
     const r = applyRoster(j);
@@ -74,6 +82,27 @@ async function sync(manual){
     say('Students updated'); paintCard(t);
   } catch(e){ if (manual) paintCard(e.message || 'Could not update', true); }
   finally { syncing = false; }
+}
+/* tell the phone to look for new lists even when the app is closed (Android) */
+async function watchNative(rp, rev){
+  try { const T = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.AppTools; if (rp && T && T.watchRoster) await T.watchRoster({repo: rp, rev: +rev || 0}); } catch(e){}
+}
+let popTimer = 0;
+function popWhenReady(){
+  if (popTimer) return; const d = get(PK, null); if (!d || !d.items || !d.items.length) return;
+  const wait = () => { const l = q('#lock'); if (l && !l.hidden){ popTimer = setTimeout(wait, 1500); return; } popTimer = 0; popup(d.items); };
+  wait();
+}
+function popup(items){
+  if (q('#rosterPop')) return;
+  const o = document.createElement('div'); o.id = 'rosterPop';
+  o.style.cssText = 'position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;padding:20px';
+  o.innerHTML = '<div style="background:var(--surface);color:var(--ink);border-radius:18px;padding:20px;width:100%;max-width:420px;max-height:80vh;overflow:auto;box-shadow:0 8px 30px rgba(0,0,0,.35)">'
+    + '<h2 style="margin:0 0 4px">Students updated by admin</h2><p class="hint" style="margin:0 0 10px">The admin published these lists.</p>'
+    + items.map(g => '<div style="padding:8px 0;border-top:1px solid var(--line)"><b>' + E(g.b) + '</b> - Semester ' + g.s + '<br><span class="hint">' + (g.t === 'Removed' ? 'Removed from the list' : g.n + ' students') + ' - ' + g.t + '</span></div>').join('')
+    + '<button class="btn primary" id="rosterPopOk" type="button" style="width:100%;margin-top:14px">OK</button></div>';
+  document.body.appendChild(o);
+  q('#rosterPopOk', o).onclick = () => { put(PK, null); o.remove(); };
 }
 function summary(j){
   const m = new Map(), cmp = (a, b) => String(a).localeCompare(String(b), undefined, {numeric: true});
@@ -100,7 +129,7 @@ new MutationObserver(inject).observe(q('#view'), {childList: true}); inject();
 /* teachers do not need to see the client ID the admin sent */
 function hideGid(){ try { if (!get('attendly.gcidAdmin', false)) return; const g = q('#gcid'), l = g && g.closest('label'); if (l && l.style.display !== 'none') l.style.display = 'none'; } catch(e){} }
 new MutationObserver(hideGid).observe(q('#view'), {childList: true, subtree: true}); hideGid();
-setTimeout(() => { lastAuto = Date.now(); sync(false); }, 4000);
+setTimeout(() => { lastAuto = Date.now(); sync(false); popWhenReady(); }, 4000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - lastAuto > 10 * 60 * 1000){ lastAuto = Date.now(); sync(false); } });
 
 /* ---------- admin side ---------- */
@@ -227,7 +256,7 @@ async function publish(){
       const g = await http(url, 'GET', H); let sha;
       if (g.status === 200) sha = JSON.parse(g.text).sha; else if (g.status !== 404) return setMsg('#aPubMsg', fail(g.status), true);
       const p = await http(url, 'PUT', H, JSON.stringify({message: 'Update student list', content: b64(JSON.stringify(doc)), sha}));
-      if (p.status === 200 || p.status === 201) return setMsg('#aPubMsg', 'Published ' + doc.students.length + ' students at ' + when(Date.now()) + '.');
+      if (p.status === 200 || p.status === 201){ watchNative(rp, doc.rev); return setMsg('#aPubMsg', 'Published ' + doc.students.length + ' students at ' + when(Date.now()) + '.'); }
       if (p.status !== 409 && p.status !== 422) return setMsg('#aPubMsg', fail(p.status), true);
     }
     setMsg('#aPubMsg', 'GitHub is busy. Tap Publish again.', true);
