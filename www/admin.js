@@ -11,7 +11,7 @@ const q = (s, r) => (r || document).querySelector(s);
 const E = x => String(x == null ? '' : x).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 const get = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch(e){ return d; } };
 const put = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} };
-const RK = 'attendly.roster', AK = 'attendly.admin', IK = 'attendly.rosterinfo', GK = 'attendly.gcid';
+const RK = 'attendly.roster', AK = 'attendly.admin', IK = 'attendly.rosterinfo', GK = 'attendly.gcid', GRK = 'attendly.rostergroups';
 const say = m => { try { toast(m); } catch(e){} };
 const two = n => String(n).padStart(2, '0');
 const when = t => { const d = new Date(t); return two(d.getDate()) + '/' + two(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + two(d.getHours()) + ':' + two(d.getMinutes()); };
@@ -66,6 +66,8 @@ async function sync(manual){
   if (syncing){ if (manual) paintCard('Checking...'); return; } syncing = true; if (manual) paintCard('Checking...');
   try {
     const j = await fetchRoster(), info = get(IK, {});
+    put(GRK, {rev: j.rev, g: summary(j)}); paintCard();
+    if (typeof j.gcid === 'string' && /^[\w.-]+\.apps\.googleusercontent\.com$/.test(j.gcid.trim())){ put(GK, j.gcid.trim()); put('attendly.gcidAdmin', true); try { hideGid(); } catch(e){} }
     if (!manual && info.rev && j.rev <= info.rev) return;
     const r = applyRoster(j);
     const t = r.added + ' new, ' + r.updated + ' updated' + (r.removed ? ', ' + r.removed + ' removed' : '') + (r.kept ? ', ' + r.kept + ' kept (they have attendance)' : '');
@@ -73,17 +75,24 @@ async function sync(manual){
   } catch(e){ if (manual) paintCard(e.message || 'Could not update', true); }
   finally { syncing = false; }
 }
+function summary(j){
+  const m = new Map(), cmp = (a, b) => String(a).localeCompare(String(b), undefined, {numeric: true});
+  (j.students || []).forEach(x => { if (!x || !x.branch || !+x.sem) return; const k = x.branch + '|' + x.sem; if (!m.has(k)) m.set(k, {b: x.branch, s: +x.sem, r: []}); m.get(k).r.push(String(x.roll)); });
+  return Array.from(m.values()).sort((a, b) => a.b.localeCompare(b.b) || a.s - b.s).map(g => { g.r.sort(cmp); return {b: g.b, s: g.s, n: g.r.length, lo: g.r[0], hi: g.r[g.r.length - 1]}; });
+}
 function paintCard(msg, bad){
   if (msg !== undefined){ note = msg || ''; noteBad = !!bad; }
   const c = q('#rosterCard'); if (!c) return;
   const i = get(IK, {});
   q('#rosterInfo', c).textContent = i.at ? 'Last updated ' + when(i.at) + ' - ' + i.n + ' students from admin' : 'Not updated yet.';
+  const L = q('#rosterList', c), gr = (get(GRK, {}).g || []);
+  L.innerHTML = gr.map(g => '<div style="padding:8px 0;border-top:1px solid var(--line)"><b>' + E(g.b) + '</b> - Semester ' + g.s + '<br><span class="hint">' + g.n + ' students - Roll ' + E(g.lo) + (g.n > 1 ? ' to ' + E(g.hi) : '') + '</span></div>').join('');
   const m = q('#rosterMsg', c); m.textContent = note; m.style.color = noteBad ? 'var(--bad)' : 'var(--muted)';
 }
 function inject(){
   const v = q('#view'); if (!v || !v.querySelector('#impFile') || v.querySelector('#rosterCard')) return;
   const c = document.createElement('div'); c.className = 'card'; c.id = 'rosterCard';
-  c.innerHTML = '<h2>Students from admin</h2><p class="hint" id="rosterInfo"></p><button class="btn primary" id="rosterBtn" type="button" style="width:100%">Update students</button><p class="hint" id="rosterMsg" style="margin-top:8px"></p>';
+  c.innerHTML = '<h2>Students from admin</h2><p class="hint" id="rosterInfo"></p><div id="rosterList"></div><button class="btn primary" id="rosterBtn" type="button" style="width:100%">Update students</button><p class="hint" id="rosterMsg" style="margin-top:8px"></p>';
   const sub = v.querySelector('.page-sub'); if (sub) sub.after(c); else v.prepend(c);
   q('#rosterBtn', c).onclick = () => sync(true); paintCard();
 }
